@@ -291,16 +291,16 @@ echo.
 
 :: Read config file
 set "IP_LIST="
-set "Mask="
-set "Gateway="
+set "Mask_LIST="
+set "Gateway_LIST="
 set "DNS1="
 set "DNS2="
 set "Target_LIST="
 
 for /f "usebackq tokens=1,2 delims==" %%a in ("%~dp0config.ini") do (
     if /i "%%a"=="IP" set "IP_LIST=%%b"
-    if /i "%%a"=="Mask" set "Mask=%%b"
-    if /i "%%a"=="Gateway" set "Gateway=%%b"
+    if /i "%%a"=="Mask" set "Mask_LIST=%%b"
+    if /i "%%a"=="Gateway" set "Gateway_LIST=%%b"
     if /i "%%a"=="DNS1" set "DNS1=%%b"
     if /i "%%a"=="DNS2" set "DNS2=%%b"
     if /i "%%a"=="Target" set "Target_LIST=%%b"
@@ -312,53 +312,93 @@ if not defined IP_LIST (
     pause
     goto MENU
 )
-if not defined Mask (
+if not defined Mask_LIST (
     echo Error: Subnet mask missing in config!
     pause
     goto MENU
 )
-if not defined Gateway (
+if not defined Gateway_LIST (
     echo Error: Gateway missing in config!
     pause
     goto MENU
 )
 
 echo Config loaded:
-echo   IP List:     %IP_LIST%
-echo   Mask:        %Mask%
-echo   Gateway:     %Gateway%
-echo   DNS1:        %DNS1%
-echo   DNS2:        %DNS2%
-echo   Targets:     %Target_LIST%
+echo   IP List:      %IP_LIST%
+echo   Mask List:    %Mask_LIST%
+echo   Gateway List: %Gateway_LIST%
+echo   DNS1:         %DNS1%
+echo   DNS2:         %DNS2%
+echo   Targets:      %Target_LIST%
 echo.
 
-:: Parse first IP and additional IPs
+:: Parse first IP, mask and gateway
 for /f "tokens=1 delims=," %%i in ("%IP_LIST%") do (
     set "PRIMARY_IP=%%i"
+)
+for /f "tokens=1 delims=," %%m in ("%Mask_LIST%") do (
+    set "PRIMARY_MASK=%%m"
+)
+for /f "tokens=1 delims=," %%g in ("%Gateway_LIST%") do (
+    set "PRIMARY_GATEWAY=%%g"
 )
 
 echo Applying static IP configuration...
 echo.
 
 :: Set primary IP with gateway
-netsh interface ip set address name="%current_adapter%" source=static addr=%PRIMARY_IP% mask=%Mask% gateway=%Gateway% gwmetric=1 >nul 2>&1
+netsh interface ip set address name="%current_adapter%" source=static addr=%PRIMARY_IP% mask=%PRIMARY_MASK% gateway=%PRIMARY_GATEWAY% gwmetric=1 >nul 2>&1
 if %errorlevel% neq 0 (
     echo Failed to set primary IP address!
     pause
     goto MENU
 )
-echo Primary IP set: %PRIMARY_IP%
+echo Primary IP set: %PRIMARY_IP% / %PRIMARY_MASK% gw %PRIMARY_GATEWAY%
 
-:: Add additional IPs (if any)
+:: Add additional IPs with corresponding masks and gateways
 set "ip_index=0"
 for %%i in (%IP_LIST%) do (
     set /a ip_index+=1
     if !ip_index! gtr 1 (
-        netsh interface ip add address name="%current_adapter%" addr=%%i mask=%Mask% >nul 2>&1
-        if !errorlevel! equ 0 (
-            echo Additional IP set: %%i
+        :: Get the corresponding mask
+        set "current_mask="
+        set "temp_mask_index=0"
+        for %%m in (%Mask_LIST%) do (
+            set /a temp_mask_index+=1
+            if !temp_mask_index! equ !ip_index! (
+                set "current_mask=%%m"
+            )
+        )
+        if not defined current_mask (
+            for %%m in (%Mask_LIST%) do set "current_mask=%%m"
+        )
+        :: Get the corresponding gateway (if available)
+        set "current_gateway="
+        set "gw_count=0"
+        set "temp_gw_index=0"
+        for %%g in (%Gateway_LIST%) do (
+            set /a gw_count+=1
+            set /a temp_gw_index+=1
+            if !temp_gw_index! equ !ip_index! (
+                set "current_gateway=%%g"
+            )
+        )
+        :: Add address with or without gateway
+        if defined current_gateway (
+            set /a gw_metric=ip_index
+            netsh interface ip add address name="%current_adapter%" addr=%%i mask=!current_mask! gateway=!current_gateway! gwmetric=!gw_metric! >nul 2>&1
+            if !errorlevel! equ 0 (
+                echo Additional IP set: %%i / !current_mask! gw !current_gateway!
+            ) else (
+                echo Failed to add IP: %%i
+            )
         ) else (
-            echo Failed to add IP: %%i
+            netsh interface ip add address name="%current_adapter%" addr=%%i mask=!current_mask! >nul 2>&1
+            if !errorlevel! equ 0 (
+                echo Additional IP set: %%i / !current_mask!
+            ) else (
+                echo Failed to add IP: %%i
+            )
         )
     )
 )
